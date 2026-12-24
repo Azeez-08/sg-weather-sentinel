@@ -7,8 +7,8 @@ Normal = the mean and standard deviation of each station during the HISTORY peri
 A reading is an anomaly when ANY of the ground variables (temperature, humidity, pressure, wind, rain) has
 |z| >= 3. Neighbouring anomalous readings of one station form an EPISODE.
 
-TODO (Day 2): compute_baseline, add_zscores, flag_anomalies, find_episodes
-Provided:     z_column, legacy_alarms, first_alarm_for_episodes
+Written on Day 2: compute_baseline, add_zscores, flag_anomalies, find_episodes
+Provided:         z_column, legacy_alarms, first_alarm_for_episodes
 """
 from __future__ import annotations
 
@@ -31,12 +31,10 @@ def compute_baseline(clean: pd.DataFrame, until: pd.Timestamp = TRAIN_END) -> tu
     Return (means, stds): two DataFrames with one row per station and one column per GROUND column.
     Use the sample standard deviation (pandas' default, ddof=1). NaN values are skipped automatically.
     """
-    # HINT 1: history = clean[clean["timestamp"] < until]
-    # HINT 2: means = history.groupby("station")[GROUND_COLUMNS].mean()
-    #         stds = history.groupby("station")[GROUND_COLUMNS].std()
-    # HINT 3: return means, stds
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement compute_baseline() in src/sentinel/anomalies.py - follow the HINT comments, then run: python check_progress.py")
+    history = clean[clean["timestamp"] < until]
+    means = history.groupby("station")[GROUND_COLUMNS].mean()
+    stds = history.groupby("station")[GROUND_COLUMNS].std()
+    return means, stds
 
 
 def add_zscores(clean: pd.DataFrame, means: pd.DataFrame, stds: pd.DataFrame) -> pd.DataFrame:
@@ -46,15 +44,12 @@ def add_zscores(clean: pd.DataFrame, means: pd.DataFrame, stds: pd.DataFrame) ->
 
     Work on a copy. A missing value gives a missing z-score (NaN).
     """
-    # HINT 1: scored = clean.copy()
-    # HINT 2: .map() looks up each row's station in a Series that is indexed by station:
-    #         for column in GROUND_COLUMNS:
-    #             mean = scored["station"].map(means[column])
-    #             std = scored["station"].map(stds[column])
-    #             scored[z_column(column)] = (scored[column] - mean) / std
-    # HINT 3: return scored
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement add_zscores() in src/sentinel/anomalies.py - follow the HINT comments, then run: python check_progress.py")
+    scored = clean.copy()
+    for column in GROUND_COLUMNS:
+        mean = scored["station"].map(means[column])      # look up each row's own station
+        std = scored["station"].map(stds[column])
+        scored[z_column(column)] = (scored[column] - mean) / std
+    return scored
 
 
 def flag_anomalies(scored: pd.DataFrame, threshold: float = Z_THRESHOLD) -> pd.DataFrame:
@@ -66,16 +61,13 @@ def flag_anomalies(scored: pd.DataFrame, threshold: float = Z_THRESHOLD) -> pd.D
                       ("" for normal rows)
     """
     z_columns = [z_column(column) for column in GROUND_COLUMNS]
-    # HINT 1: flagged = scored.copy()
-    #         extreme = flagged[z_columns].abs() >= threshold        (a True/False table; NaN gives False)
-    # HINT 2: flagged["is_anomaly"] = extreme.any(axis=1)
-    #         flagged["max_abs_z"] = flagged[z_columns].abs().max(axis=1)
-    # HINT 3: one text per row with the names of the extreme columns:
-    #         flagged["anomaly_reason"] = [",".join(column for column, hit in zip(GROUND_COLUMNS, row) if hit)
-    #                                      for row in extreme.to_numpy()]
-    # HINT 4: return flagged
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement flag_anomalies() in src/sentinel/anomalies.py - follow the HINT comments, then run: python check_progress.py")
+    flagged = scored.copy()
+    extreme = flagged[z_columns].abs() >= threshold      # True/False table; NaN gives False
+    flagged["is_anomaly"] = extreme.any(axis=1)
+    flagged["max_abs_z"] = flagged[z_columns].abs().max(axis=1)
+    flagged["anomaly_reason"] = [",".join(column for column, hit in zip(GROUND_COLUMNS, row) if hit)
+                                 for row in extreme.to_numpy()]
+    return flagged
 
 
 def find_episodes(flagged: pd.DataFrame, max_gap_minutes: int = 20) -> pd.DataFrame:
@@ -92,19 +84,16 @@ def find_episodes(flagged: pd.DataFrame, max_gap_minutes: int = 20) -> pd.DataFr
     anomalies = flagged[flagged["is_anomaly"]].sort_values(["station", "timestamp"]).copy()
     if anomalies.empty:
         return pd.DataFrame(columns=EPISODE_COLUMNS)
-    # HINT 1: time since the previous anomalous reading of the same station (NaT for its first one):
-    #         gap = anomalies.groupby("station")["timestamp"].diff()
-    # HINT 2: a new episode starts at a station's first anomaly or after a long gap; cumsum() numbers them:
-    #         anomalies["episode"] = (gap.isna() | (gap > pd.Timedelta(minutes=max_gap_minutes))).cumsum()
-    # HINT 3: episodes = anomalies.groupby("episode").agg(
-    #             station=("station", "first"), start=("timestamp", "min"), end=("timestamp", "max"),
-    #             readings=("timestamp", "size"), max_abs_z=("max_abs_z", "max"),
-    #             reasons=("anomaly_reason", lambda texts: ",".join(sorted({name for text in texts for name in text.split(",") if name}))))
-    # HINT 4: episodes = episodes.sort_values(["start", "station"]).reset_index(drop=True)
-    #         episodes.insert(0, "episode_id", range(1, len(episodes) + 1))
-    #         return episodes[EPISODE_COLUMNS]
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement find_episodes() in src/sentinel/anomalies.py - follow the HINT comments, then run: python check_progress.py")
+    # A new episode starts at a station's first anomaly or after a long gap; cumsum() numbers them.
+    gap = anomalies.groupby("station")["timestamp"].diff()
+    anomalies["episode"] = (gap.isna() | (gap > pd.Timedelta(minutes=max_gap_minutes))).cumsum()
+    episodes = anomalies.groupby("episode").agg(
+        station=("station", "first"), start=("timestamp", "min"), end=("timestamp", "max"),
+        readings=("timestamp", "size"), max_abs_z=("max_abs_z", "max"),
+        reasons=("anomaly_reason", lambda texts: ",".join(sorted({name for text in texts for name in text.split(",") if name}))))
+    episodes = episodes.sort_values(["start", "station"]).reset_index(drop=True)
+    episodes.insert(0, "episode_id", range(1, len(episodes) + 1))
+    return episodes[EPISODE_COLUMNS]
 
 
 def legacy_alarms(log: pd.DataFrame) -> pd.DataFrame:
