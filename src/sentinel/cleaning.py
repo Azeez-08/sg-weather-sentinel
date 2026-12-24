@@ -7,8 +7,8 @@ The raw log contains the problems that real sensor networks have:
   * readings that never arrived (packet lost, outage)   -> make_grid makes every gap visible
   * station and satellite readings on separate lines    -> make_grid puts them in one row
 
-TODO (Day 1): remove_duplicates, mark_invalid_values, mark_stuck_sensor, make_grid
-Provided:     fill_short_gaps, clean_readings
+Written on Day 1: remove_duplicates, mark_invalid_values, mark_stuck_sensor, make_grid
+Provided:         fill_short_gaps, clean_readings
 """
 from __future__ import annotations
 
@@ -24,9 +24,7 @@ logger = logging.getLogger(__name__)
 
 def remove_duplicates(readings: pd.DataFrame) -> pd.DataFrame:
     """Keep only the FIRST copy of every (timestamp, station, source) reading."""
-    # HINT: readings.drop_duplicates(subset=["timestamp", "station", "source"], keep="first").reset_index(drop=True)
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement remove_duplicates() in src/sentinel/cleaning.py - follow the HINT comments, then run: python check_progress.py")
+    return readings.drop_duplicates(subset=["timestamp", "station", "source"], keep="first").reset_index(drop=True)
 
 
 def mark_invalid_values(readings: pd.DataFrame) -> pd.DataFrame:
@@ -35,13 +33,11 @@ def mark_invalid_values(readings: pd.DataFrame) -> pd.DataFrame:
     Pressure 0.0 hPa, Humidity 999 % and Temp -99.9 C are sensor errors, not weather.
     Work on a copy - do not change the DataFrame you were given. Values that are already NaN stay NaN.
     """
-    # HINT 1: cleaned = readings.copy()
-    # HINT 2: for column, (low, high) in VALID_RANGES.items():
-    #             outside = (cleaned[column] < low) | (cleaned[column] > high)
-    #             cleaned.loc[outside, column] = np.nan
-    # HINT 3: return cleaned
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement mark_invalid_values() in src/sentinel/cleaning.py - follow the HINT comments, then run: python check_progress.py")
+    cleaned = readings.copy()
+    for column, (low, high) in VALID_RANGES.items():
+        outside = (cleaned[column] < low) | (cleaned[column] > high)
+        cleaned.loc[outside, column] = np.nan
+    return cleaned
 
 
 def mark_stuck_sensor(readings: pd.DataFrame, column: str = "temp_c", min_run: int = STUCK_MIN_READINGS) -> pd.DataFrame:
@@ -52,18 +48,16 @@ def mark_stuck_sensor(readings: pd.DataFrame, column: str = "temp_c", min_run: i
 
     Example with min_run=3:  26.1, 26.4, 26.4, 26.4, 26.2  ->  26.1, NaN, NaN, NaN, 26.2
     """
-    # HINT 1: cleaned = readings.copy()
-    #         rows = cleaned[cleaned[column].notna()].sort_values("timestamp")
-    # HINT 2: for station, group in rows.groupby("station"):
-    #             values = group[column]
-    #             new_run = values.ne(values.shift())          # True where the value changes
-    #             run_id = new_run.cumsum()                    # 1, 2, 2, 2, ... one number per run
-    #             run_length = values.groupby(run_id).transform("size")
-    #             stuck_index = group.index[run_length >= min_run]
-    #             cleaned.loc[stuck_index, column] = np.nan
-    # HINT 3: return cleaned
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement mark_stuck_sensor() in src/sentinel/cleaning.py - follow the HINT comments, then run: python check_progress.py")
+    cleaned = readings.copy()
+    rows = cleaned[cleaned[column].notna()].sort_values("timestamp")
+    for station, group in rows.groupby("station"):
+        values = group[column]
+        new_run = values.ne(values.shift())          # True where the value changes
+        run_id = new_run.cumsum()                    # one number per run of equal values
+        run_length = values.groupby(run_id).transform("size")
+        stuck_index = group.index[run_length >= min_run]
+        cleaned.loc[stuck_index, column] = np.nan
+    return cleaned
 
 
 def make_grid(readings: pd.DataFrame) -> pd.DataFrame:
@@ -76,17 +70,14 @@ def make_grid(readings: pd.DataFrame) -> pd.DataFrame:
 
     Return the columns: timestamp, station, the 7 READING_COLUMNS, missing_reading - sorted by station and timestamp.
     """
-    # HINT 1: groupby(...).first() keeps the first non-missing value of every column, so the station line and
-    #         the satellite line become one row:
-    #         combined = readings.groupby(["timestamp", "station"])[READING_COLUMNS].first()
-    # HINT 2: every (timestamp, station) pair that SHOULD exist:
-    #         steps = pd.date_range(readings["timestamp"].min(), readings["timestamp"].max(), freq=f"{STEP_MINUTES}min")
-    #         full_index = pd.MultiIndex.from_product([steps, STATIONS], names=["timestamp", "station"])
-    # HINT 3: grid = combined.reindex(full_index).reset_index()     (reindex adds the missing rows as NaN)
-    # HINT 4: grid["missing_reading"] = grid[GROUND_COLUMNS].isna().all(axis=1)
-    #         return grid.sort_values(["station", "timestamp"]).reset_index(drop=True)
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement make_grid() in src/sentinel/cleaning.py - follow the HINT comments, then run: python check_progress.py")
+    # The station line and the satellite line of the same time and station become one row.
+    combined = readings.groupby(["timestamp", "station"])[READING_COLUMNS].first()
+    # Every (timestamp, station) pair that should exist; reindex adds the missing ones as NaN.
+    steps = pd.date_range(readings["timestamp"].min(), readings["timestamp"].max(), freq=f"{STEP_MINUTES}min")
+    full_index = pd.MultiIndex.from_product([steps, STATIONS], names=["timestamp", "station"])
+    grid = combined.reindex(full_index).reset_index()
+    grid["missing_reading"] = grid[GROUND_COLUMNS].isna().all(axis=1)
+    return grid.sort_values(["station", "timestamp"]).reset_index(drop=True)
 
 
 def fill_short_gaps(grid: pd.DataFrame, limit: int = GAP_FILL_LIMIT) -> pd.DataFrame:
