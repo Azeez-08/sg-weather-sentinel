@@ -1,7 +1,7 @@
 """Day 3 - Train and judge the 30-minute early-warning model.
 
-TODO (Day 3): time_split, train_random_forest, evaluate
-Provided:     train_logistic_regression, rule_baseline, warning_lead_times
+Written on Day 3: time_split, train_random_forest, evaluate
+Provided:         train_logistic_regression, rule_baseline, warning_lead_times
 """
 from __future__ import annotations
 
@@ -22,11 +22,9 @@ def time_split(dataset: pd.DataFrame, split_time: pd.Timestamp = TRAIN_END) -> t
     (A random split would let the model peek at the future: the readings 10 minutes apart are almost the same.)
     Return (train, test).
     """
-    # HINT: train = dataset[dataset["timestamp"] < split_time]
-    #       test = dataset[dataset["timestamp"] >= split_time]
-    #       return train, test
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement time_split() in src/sentinel/model.py - follow the HINT comments, then run: python check_progress.py")
+    train = dataset[dataset["timestamp"] < split_time]
+    test = dataset[dataset["timestamp"] >= split_time]
+    return train, test
 
 
 def train_random_forest(X_train: pd.DataFrame, y_train: pd.Series, random_state: int = 42) -> RandomForestClassifier:
@@ -35,12 +33,10 @@ def train_random_forest(X_train: pd.DataFrame, y_train: pd.Series, random_state:
     Settings: n_estimators=300 trees, min_samples_leaf=3, class_weight="balanced" (anomalies are rare, so
     each one counts more), random_state=random_state (same result every run), n_jobs=-1 (use every CPU core).
     """
-    # HINT: model = RandomForestClassifier(n_estimators=300, min_samples_leaf=3, class_weight="balanced",
-    #                                      random_state=random_state, n_jobs=-1)
-    #       model.fit(X_train, y_train)
-    #       return model
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement train_random_forest() in src/sentinel/model.py - follow the HINT comments, then run: python check_progress.py")
+    model = RandomForestClassifier(n_estimators=300, min_samples_leaf=3, class_weight="balanced",
+                                   random_state=random_state, n_jobs=-1)
+    model.fit(X_train, y_train)
+    return model
 
 
 def evaluate(y_true, probabilities, threshold: float = ALERT_THRESHOLD) -> dict:
@@ -54,13 +50,21 @@ def evaluate(y_true, probabilities, threshold: float = ALERT_THRESHOLD) -> dict:
 
     When there is nothing to divide by, precision/recall/f1 are 0.0 (zero_division=0).
     """
-    # HINT 1: y_true = np.asarray(y_true).astype(int)
-    #         y_pred = (np.asarray(probabilities) >= threshold).astype(int)
-    # HINT 2: precision_score(y_true, y_pred, zero_division=0)  - same for recall_score and f1_score
-    #         roc_auc_score(y_true, probabilities)  and  average_precision_score(y_true, probabilities)
-    # HINT 3: tp = int(((y_true == 1) & (y_pred == 1)).sum())  - and the same idea for fp, fn, tn
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement evaluate() in src/sentinel/model.py - follow the HINT comments, then run: python check_progress.py")
+    y_true = np.asarray(y_true).astype(int)
+    y_pred = (np.asarray(probabilities) >= threshold).astype(int)
+    tp = int(((y_true == 1) & (y_pred == 1)).sum())      # warned, and it happened
+    fp = int(((y_true == 0) & (y_pred == 1)).sum())      # false alarm
+    fn = int(((y_true == 1) & (y_pred == 0)).sum())      # missed
+    tn = int(((y_true == 0) & (y_pred == 0)).sum())      # correctly quiet
+    return {
+        "precision": precision_score(y_true, y_pred, zero_division=0),
+        "recall": recall_score(y_true, y_pred, zero_division=0),
+        "f1": f1_score(y_true, y_pred, zero_division=0),
+        "roc_auc": roc_auc_score(y_true, probabilities),
+        "average_precision": average_precision_score(y_true, probabilities),
+        "tp": tp, "fp": fp, "fn": fn, "tn": tn,
+        "warnings": tp + fp,
+    }
 
 
 def train_logistic_regression(X_train: pd.DataFrame, y_train: pd.Series):

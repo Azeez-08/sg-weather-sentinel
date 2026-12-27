@@ -4,8 +4,8 @@ For every station and every 10-minute step t we ask:
     "Will this station have an anomaly in the next 30 minutes (t+10, t+20 or t+30)?"   -> the TARGET (0 or 1)
 and describe what we know AT time t (never later!)                                    -> the FEATURES
 
-TODO (Day 3): make_target, make_features, add_upstream_feature
-Provided:     FEATURE_COLUMNS, build_dataset
+Written on Day 3: make_target, make_features, add_upstream_feature
+Provided:         FEATURE_COLUMNS, build_dataset
 """
 from __future__ import annotations
 
@@ -35,14 +35,12 @@ def make_target(flagged: pd.DataFrame, horizon_minutes: int = HORIZON_MINUTES) -
     """
     steps = horizon_minutes // STEP_MINUTES
     ordered = flagged.sort_values(["station", "timestamp"])
-    # HINT 1: shift(-k) moves every value k rows UP, so each row sees the value k steps in the future.
-    #         Inside groupby("station") the shift never mixes two stations:
-    #         future = ordered.groupby("station")["is_anomaly"].shift(-k, fill_value=False)
-    # HINT 2: start with target = pd.Series(False, index=ordered.index)
-    #         and combine k = 1 ... steps with "or":   target = target | future.astype(bool)
-    # HINT 3: return target.reindex(flagged.index)      (same row order as the input)
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement make_target() in src/sentinel/features.py - follow the HINT comments, then run: python check_progress.py")
+    target = pd.Series(False, index=ordered.index)
+    for k in range(1, steps + 1):
+        # shift(-k) lets each row see the value k steps in the future, inside its own station
+        future = ordered.groupby("station")["is_anomaly"].shift(-k, fill_value=False)
+        target = target | future.astype(bool)
+    return target.reindex(flagged.index)
 
 
 def make_features(flagged: pd.DataFrame) -> pd.DataFrame:
@@ -64,17 +62,15 @@ def make_features(flagged: pd.DataFrame) -> pd.DataFrame:
     by_station = ordered.groupby("station")
     changes = {"temp_c": "temp_change_30m", "humidity_pct": "humidity_change_30m", "pressure_hpa": "pressure_change_30m",
                "wind_kmh": "wind_change_30m", "cloud_top_c": "cloud_top_change_30m"}
-    # HINT 1: features = ordered[READING_COLUMNS].copy()
-    # HINT 2: for column, name in changes.items():
-    #             features[name] = ordered[column] - by_station[column].shift(3)
-    # HINT 3: rolling sums per station:
-    #         features["lightning_30m"] = by_station["lightning"].transform(lambda s: s.rolling(3, min_periods=1).sum())
-    #         features["rain_60m"] = by_station["rain_mm"].transform(lambda s: s.rolling(6, min_periods=1).sum())
-    # HINT 4: hour = ordered["timestamp"].dt.hour + ordered["timestamp"].dt.minute / 60
-    #         features["hour_sin"] = np.sin(2 * np.pi * hour / 24)      (and hour_cos with np.cos)
-    # HINT 5: return features.reindex(flagged.index)
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement make_features() in src/sentinel/features.py - follow the HINT comments, then run: python check_progress.py")
+    features = ordered[READING_COLUMNS].copy()
+    for column, name in changes.items():
+        features[name] = ordered[column] - by_station[column].shift(3)      # now minus 30 minutes ago
+    features["lightning_30m"] = by_station["lightning"].transform(lambda s: s.rolling(3, min_periods=1).sum())
+    features["rain_60m"] = by_station["rain_mm"].transform(lambda s: s.rolling(6, min_periods=1).sum())
+    hour = ordered["timestamp"].dt.hour + ordered["timestamp"].dt.minute / 60
+    features["hour_sin"] = np.sin(2 * np.pi * hour / 24)
+    features["hour_cos"] = np.cos(2 * np.pi * hour / 24)
+    return features.reindex(flagged.index)
 
 
 def add_upstream_feature(flagged: pd.DataFrame, features: pd.DataFrame, window_minutes: int = 60) -> pd.DataFrame:
@@ -85,23 +81,20 @@ def add_upstream_feature(flagged: pd.DataFrame, features: pd.DataFrame, window_m
     Why? Squall lines cross Singapore from west to east: when Tuas is hit, Changi is often next.
     """
     steps = window_minutes // STEP_MINUTES
-    # HINT 1: a table with one column per station and one row per time step:
-    #         wide = flagged.pivot(index="timestamp", columns="station", values="is_anomaly").astype(float)
-    # HINT 2: anomaly in the last hour (this reading and the 5 before):
-    #         recent = wide.rolling(steps, min_periods=1).max()
-    # HINT 3: upstream = pd.DataFrame(0.0, index=wide.index, columns=wide.columns)
-    #         for position, station in enumerate(STATIONS):
-    #             west = STATIONS[:position]
-    #             if west:
-    #                 upstream[station] = recent[west].max(axis=1)
-    # HINT 4: look up each row's (timestamp, station) in the table:
-    #         values = upstream.stack()                     (a Series indexed by (timestamp, station))
-    #         keys = pd.MultiIndex.from_frame(flagged[["timestamp", "station"]])
-    #         result = features.copy()
-    #         result["upstream_anomaly_60m"] = values.reindex(keys).to_numpy()
-    #         return result
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement add_upstream_feature() in src/sentinel/features.py - follow the HINT comments, then run: python check_progress.py")
+    # One column per station, one row per time step: was there an anomaly in the last hour?
+    wide = flagged.pivot(index="timestamp", columns="station", values="is_anomaly").astype(float)
+    recent = wide.rolling(steps, min_periods=1).max()
+    upstream = pd.DataFrame(0.0, index=wide.index, columns=wide.columns)
+    for position, station in enumerate(STATIONS):
+        west = STATIONS[:position]
+        if west:
+            upstream[station] = recent[west].max(axis=1)
+    # Look up each row's (timestamp, station) in that table.
+    values = upstream.stack()
+    keys = pd.MultiIndex.from_frame(flagged[["timestamp", "station"]])
+    result = features.copy()
+    result["upstream_anomaly_60m"] = values.reindex(keys).to_numpy()
+    return result
 
 
 def build_dataset(flagged: pd.DataFrame) -> pd.DataFrame:
