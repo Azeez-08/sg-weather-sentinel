@@ -8,8 +8,8 @@ Safety first: by default NOTHING is sent (dry run) - alerts are written to outpu
 Live sending needs your own credentials in a .env file (never share or commit it) and sends at most
 MAX_LIVE_ALERTS messages per run. Only send to phones and inboxes that agreed to receive them.
 
-TODO (Day 4): should_send, build_alerts, format_alert, send_gmail, send_whatsapp
-Provided:     load_settings, missing_live_settings, describe_signals, dispatch_alerts, score_alerts
+Written on Day 4: should_send, build_alerts, format_alert, send_gmail, send_whatsapp
+Provided:         load_settings, missing_live_settings, describe_signals, dispatch_alerts, score_alerts
 """
 from __future__ import annotations
 
@@ -81,7 +81,7 @@ def describe_signals(row) -> str:
 
 
 # ---------------------------------------------------------------------------------------------
-# TODOs
+# Written on Day 4
 # ---------------------------------------------------------------------------------------------
 def should_send(last_sent: dict, station: str, kind: str, when: pd.Timestamp,
                 cooldown_minutes: int = ALERT_COOLDOWN_MINUTES) -> bool:
@@ -91,14 +91,12 @@ def should_send(last_sent: dict, station: str, kind: str, when: pd.Timestamp,
     `last_sent` remembers when each (station, kind) was last sent, e.g. {("Changi", "ANOMALY"): Timestamp(...)}.
     If sending is allowed: record `when` in last_sent and return True. Otherwise return False (and change nothing).
     """
-    # HINT 1: key = (station, kind)
-    #         previous = last_sent.get(key)          (None when it was never sent)
-    # HINT 2: if previous is not None and when - previous < pd.Timedelta(minutes=cooldown_minutes):
-    #             return False
-    # HINT 3: last_sent[key] = when
-    #         return True
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement should_send() in src/sentinel/alerts.py - follow the HINT comments, then run: python check_progress.py")
+    key = (station, kind)
+    previous = last_sent.get(key)                        # None when it was never sent
+    if previous is not None and when - previous < pd.Timedelta(minutes=cooldown_minutes):
+        return False
+    last_sent[key] = when
+    return True
 
 
 def build_alerts(replay: pd.DataFrame, threshold: float = ALERT_THRESHOLD,
@@ -119,20 +117,21 @@ def build_alerts(replay: pd.DataFrame, threshold: float = ALERT_THRESHOLD,
     """
     ordered = replay.sort_values(["timestamp", "station"])
     previous = ordered.groupby("station")["is_anomaly"].shift(1, fill_value=False).astype(bool)
-    # HINT 1: alerts = []  and  last_sent = {}
-    # HINT 2: for row, was_anomaly in zip(ordered.itertuples(), previous):
-    #             if row.is_anomaly and not was_anomaly:
-    #                 kind, probability, detail = "ANOMALY", float("nan"), f"anomaly now: ..."
-    #             elif row.probability >= threshold:          (NaN >= 0.3 is False, so ongoing anomalies are skipped)
-    #                 kind, probability, detail = "EARLY WARNING", row.probability, f"anomaly expected within 30 min: ..."
-    #             else:
-    #                 continue
-    #             if should_send(last_sent, row.station, kind, row.timestamp, cooldown_minutes):
-    #                 alerts.append({"time": row.timestamp, "station": row.station, "kind": kind,
-    #                                "probability": probability, "detail": detail})
-    # HINT 3: return pd.DataFrame(alerts, columns=ALERT_COLUMNS)
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement build_alerts() in src/sentinel/alerts.py - follow the HINT comments, then run: python check_progress.py")
+    alerts = []
+    last_sent = {}
+    for row, was_anomaly in zip(ordered.itertuples(), previous):
+        if row.is_anomaly and not was_anomaly:
+            kind, probability = "ANOMALY", float("nan")
+            detail = f"anomaly now: {row.anomaly_reason} (max |z| {row.max_abs_z:.1f})"
+        elif row.probability >= threshold:               # NaN >= 0.3 is False, so ongoing anomalies are skipped
+            kind, probability = "EARLY WARNING", row.probability
+            detail = f"anomaly expected within 30 min: {row.signals}"
+        else:
+            continue
+        if should_send(last_sent, row.station, kind, row.timestamp, cooldown_minutes):
+            alerts.append({"time": row.timestamp, "station": row.station, "kind": kind,
+                           "probability": probability, "detail": detail})
+    return pd.DataFrame(alerts, columns=ALERT_COLUMNS)
 
 
 def format_alert(alert) -> tuple[str, str]:
@@ -148,14 +147,19 @@ def format_alert(alert) -> tuple[str, str]:
         Details: anomaly expected within 30 min: cloud tops cooled 52 C in 30 min
         Training exercise - simulated data, not an official warning.
     """
-    # HINT 1: time_text = f"{alert['time']:%d/%m/%Y %H:%M}"
-    #         lat, lon = STATION_COORDS[alert["station"]]
-    # HINT 2: lines = [f"SG Weather Sentinel - {alert['kind']}", f"Station: {alert['station']} (Lat {lat:.2f} N, Long {lon:.2f} E)", ...]
-    #         if alert["kind"] == "EARLY WARNING":
-    #             lines.append(f"Probability: {alert['probability']:.2f}")
-    # HINT 3: return subject, "\n".join(lines)
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement format_alert() in src/sentinel/alerts.py - follow the HINT comments, then run: python check_progress.py")
+    time_text = f"{alert['time']:%d/%m/%Y %H:%M}"
+    lat, lon = STATION_COORDS[alert["station"]]
+    subject = f"[SG Sentinel] {alert['kind']} - {alert['station']} - {time_text}"
+    lines = [
+        f"SG Weather Sentinel - {alert['kind']}",
+        f"Station: {alert['station']} (Lat {lat:.2f} N, Long {lon:.2f} E)",
+        f"Time: {time_text}",
+    ]
+    if alert["kind"] == "EARLY WARNING":
+        lines.append(f"Probability: {alert['probability']:.2f}")
+    lines.append(f"Details: {alert['detail']}")
+    lines.append("Training exercise - simulated data, not an official warning.")
+    return subject, "\n".join(lines)
 
 
 def send_gmail(subject: str, body: str, settings: dict[str, str]) -> None:
@@ -164,16 +168,14 @@ def send_gmail(subject: str, body: str, settings: dict[str, str]) -> None:
     settings: GMAIL_ADDRESS (sender), GMAIL_APP_PASSWORD (16-character App Password - NOT your normal
     password), ALERT_EMAIL_TO (receiver).
     """
-    # HINT 1: message = EmailMessage()
-    #         message["Subject"] = subject
-    #         message["From"] = settings["GMAIL_ADDRESS"]
-    #         message["To"] = settings["ALERT_EMAIL_TO"]
-    #         message.set_content(body)
-    # HINT 2: with smtplib.SMTP_SSL(GMAIL_HOST, GMAIL_PORT, timeout=20) as server:
-    #             server.login(settings["GMAIL_ADDRESS"], settings["GMAIL_APP_PASSWORD"])
-    #             server.send_message(message)
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement send_gmail() in src/sentinel/alerts.py - follow the HINT comments, then run: python check_progress.py")
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = settings["GMAIL_ADDRESS"]
+    message["To"] = settings["ALERT_EMAIL_TO"]
+    message.set_content(body)
+    with smtplib.SMTP_SSL(GMAIL_HOST, GMAIL_PORT, timeout=20) as server:
+        server.login(settings["GMAIL_ADDRESS"], settings["GMAIL_APP_PASSWORD"])
+        server.send_message(message)
 
 
 def send_whatsapp(body: str, settings: dict[str, str]) -> str:
@@ -184,12 +186,15 @@ def send_whatsapp(body: str, settings: dict[str, str]) -> str:
         auth = (account sid, auth token)          <- HTTP basic authentication
     Both numbers look like "whatsapp:+6591234567". Raise an error when Twilio says no (raise_for_status).
     """
-    # HINT 1: url = TWILIO_URL.format(sid=settings["TWILIO_ACCOUNT_SID"])
-    # HINT 2: response = requests.post(url, data={...}, auth=(settings["TWILIO_ACCOUNT_SID"], settings["TWILIO_AUTH_TOKEN"]), timeout=20)
-    # HINT 3: response.raise_for_status()
-    #         return response.json()["sid"]
-    # YOUR CODE HERE
-    raise NotImplementedError("TODO: implement send_whatsapp() in src/sentinel/alerts.py - follow the HINT comments, then run: python check_progress.py")
+    url = TWILIO_URL.format(sid=settings["TWILIO_ACCOUNT_SID"])
+    response = requests.post(
+        url,
+        data={"From": settings["TWILIO_WHATSAPP_FROM"], "To": settings["WHATSAPP_TO"], "Body": body},
+        auth=(settings["TWILIO_ACCOUNT_SID"], settings["TWILIO_AUTH_TOKEN"]),
+        timeout=20,
+    )
+    response.raise_for_status()
+    return response.json()["sid"]
 
 
 # ---------------------------------------------------------------------------------------------
